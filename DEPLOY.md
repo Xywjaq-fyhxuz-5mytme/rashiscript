@@ -14,3 +14,7 @@
 
 ## איפוס מנהל
 בעורך של Apps Script מריצים resetManager, והמנהל החדש נרשם מיד בקישור הניהול. הראשון שנרשם הוא המנהל, לכן מריצים רק כשהוא זמין.
+
+## קישורי האפליקציה
+- עובדים: https://xywjaq-fyhxuz-5mytme.github.io/rashiscript/worker/
+- ניהול: https://xywjaq-fyhxuz-5mytme.github.io/rashiscript/manager/
