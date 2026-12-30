@@ -1,6 +1,6 @@
 {
  "id": "./",
- "name": "RSY Security Group",
+ "name": "RSY Security Group LTD",
  "short_name": "RSY סיורים",
  "lang": "he",
  "dir": "rtl",
@@ -8,8 +8,8 @@
  "scope": "./",
  "display": "standalone",
  "orientation": "portrait",
- "background_color": "#f3ede4",
- "theme_color": "#0e1e33",
+ "background_color": "#0b0b0c",
+ "theme_color": "#0b0b0c",
  "icons": [
   {
    "src": "../lib/icon-192.png",

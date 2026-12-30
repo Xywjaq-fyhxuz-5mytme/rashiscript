@@ -1,20 +1,14 @@
 /* מערכת סיורי אבטחה: צד השרת. רץ בחשבון גוגל של בעל המערכת.
-   הנתונים נשמרים בגיליון "סיורי אבטחה - נתונים", התמונות בתיקייה בדרייב. */
+   לכל מנהל שנרשם יש גיליון נתונים ותיקיית תמונות משלו בדרייב, ואין גישה בין מנהלים. */
 var TABS = ['sites', 'emps', 'shifts', 'events'];
+var BRAND = 'RSY Security Group LTD';
 var MAX_FAR = 300; // מטרים, ברירת מחדל
 
 function doGet(e) {
   var t = HtmlService.createTemplateFromFile('App');
   t.role = e && e.parameter && e.parameter.p === 'manager' ? 'm' : 'w';
-  return t.evaluate().setTitle(t.role === 'm' ? 'סיורים - ניהול' : 'סיורים - עובד')
+  return t.evaluate().setTitle(BRAND)
     .addMetaTag('viewport', 'width=device-width, initial-scale=1');
-}
-
-/* שכחת את סיסמת המנהל? להריץ את זה מתוך העורך, ואז להירשם מחדש. הנתונים נשארים. */
-function resetManager() {
-  var me = Session.getActiveUser().getEmail();
-  if (!me || me !== Session.getEffectiveUser().getEmail()) throw new Error('רק בעל המערכת');
-  P_().deleteProperty('owner');
 }
 
 /* הכניסה של האפליקציה העצמאית (מסך הבית). אותן בדיקות הרשאה כמו ב-api */
@@ -25,6 +19,7 @@ function doPost(e) {
 
 function api(req) {
   try {
+    T_ = null;
     var a = String(req && req.a), f = OPEN_.hasOwnProperty(a) ? OPEN_[a] : null;
     if (f) return { ok: true, d: f(req) };
     var who = auth_(req.token);
@@ -41,13 +36,18 @@ function fail_(m) { var e = new Error(m); e.user = true; throw e; }
 /* ---------- אחסון ---------- */
 function P_() { return PropertiesService.getScriptProperties(); }
 function lock_(f) { var l = LockService.getScriptLock(); l.waitLock(25000); try { return f(); } finally { SpreadsheetApp.flush(); l.releaseLock(); } }
-function ss_() {
-  var id = P_().getProperty('ss');
-  if (id) return SpreadsheetApp.openById(id);
-  var s = SpreadsheetApp.create('סיורי אבטחה - נתונים');
-  TABS.forEach(function (t) { s.insertSheet(t); });
-  P_().setProperty('ss', s.getId());
-  return s;
+/* המנהל שהבקשה הנוכחית שייכת אליו. כל קריאה וכתיבה עוברות דרכו, וזה מה שמפריד בין מנהלים */
+var T_ = null, SS_ = {};
+function ss_() { if (!T_) throw new Error('no manager'); return SS_[T_.ss] || (SS_[T_.ss] = SpreadsheetApp.openById(T_.ss)); }
+function mgr_(id) { return JSON.parse(P_().getProperty('m:' + id) || 'null'); }
+function mgrs_() { var a = P_().getProperties(); return Object.keys(a).filter(function (k) { return k.indexOf('m:') === 0; }).map(function (k) { return JSON.parse(a[k]); }); }
+function putMgr_(o) { P_().setProperty('m:' + o.id, JSON.stringify(o)); }
+/* מאיזה טלפון של עובד מגיעים לאיזה מנהל: רשימה של "מנהל.עובד" */
+function widx_(phone) { return JSON.parse(P_().getProperty('w:' + phone) || '[]'); }
+function reidx_(eid, from, to) {
+  var k = T_.id + '.' + eid, l;
+  if (from) { l = widx_(from).filter(function (x) { return x !== k; }); if (l.length) P_().setProperty('w:' + from, JSON.stringify(l)); else P_().deleteProperty('w:' + from); }
+  if (to) { l = widx_(to).filter(function (x) { return x !== k; }); l.push(k); P_().setProperty('w:' + to, JSON.stringify(l)); }
 }
 function rows_(t, max) {
   var s = ss_().getSheetByName(t), n = s.getLastRow();
@@ -70,11 +70,11 @@ function put_(t, o) {
   if (r) s.getRange(r, 2).setValue(j); else s.appendRow(t === 'events' ? [o.id, j, o.s || ''] : [o.id, j]);
 }
 function drop_(t, id) { var s = ss_().getSheetByName(t), r = rowOf_(s, id); if (r) s.deleteRow(r); }
-function bump_() { P_().setProperty('rev', Utilities.getUuid()); }
+function bump_() { P_().setProperty('rev:' + T_.id, Utilities.getUuid()); }
 function folder_() {
-  var id = P_().getProperty('dir');
+  var k = 'dir:' + T_.id, id = P_().getProperty(k);
   if (id) return DriveApp.getFolderById(id);
-  var f = DriveApp.createFolder('סיורי אבטחה - תמונות'); P_().setProperty('dir', f.getId()); return f;
+  var f = DriveApp.createFolder('RSY סיורים, תמונות - ' + T_.name); P_().setProperty(k, f.getId()); return f;
 }
 function img_(data, name) {
   var m = /^data:image\/jpeg;base64,([A-Za-z0-9+\/=]+)$/.exec(String(data || ''));
@@ -94,44 +94,70 @@ function sha_(s) { return hex_(Utilities.computeDigest(Utilities.DigestAlgorithm
 function secret_() { var s = P_().getProperty('key'); if (!s) { s = Utilities.getUuid() + Utilities.getUuid(); P_().setProperty('key', s); } return s; }
 function sign_(s) { return hex_(Utilities.computeHmacSha256Signature(s, secret_())); }
 function token_(role, id, salt) { var p = [role, id, salt.slice(0, 8), Date.now() + 180 * 864e5].join('|'); return p + '|' + sign_(p); }
-function owner_() { return JSON.parse(P_().getProperty('owner') || 'null'); }
 function auth_(t) {
   var p = String(t || '').split('|'); if (p.length !== 5) return null;
   if (sign_(p.slice(0, 4).join('|')) !== p[4] || +p[3] < Date.now()) return null;
-  if (p[0] === 'm') { var o = owner_(); return o && o.salt.slice(0, 8) === p[2] ? { role: 'm', o: o } : null; }
-  var e = find_('emps', p[1]); return e && e.salt.slice(0, 8) === p[2] ? { role: 'w', e: e } : null;
+  var w = p[1].split('.'), o = mgr_(w[0]); if (!o) return null; T_ = o;
+  if (p[0] === 'm') return o.salt.slice(0, 8) === p[2] ? { role: 'm', o: o } : null;
+  var e = find_('emps', w[1]); return e && e.salt.slice(0, 8) === p[2] ? { role: 'w', e: e } : null;
 }
 function tel_(s) { return String(s || '').replace(/\D/g, '').replace(/^972/, '0'); }
 function txt_(s, n) { return String(s == null ? '' : s).trim().slice(0, n); }
 function throttle_(k) {
   var c = CacheService.getScriptCache(), n = +(c.get('f' + k) || 0);
   if (n >= 8) fail_('יותר מדי ניסיונות. אפשר לנסות שוב בעוד 10 דקות');
-  return { bad: function () { c.put('f' + k, String(n + 1), 600); fail_('הטלפון או הסיסמה לא נכונים'); }, good: function () { c.remove('f' + k); } };
+  return { bad: function (m) { c.put('f' + k, String(n + 1), 600); fail_(m || 'שם המשתמש או הסיסמה לא נכונים'); }, good: function () { c.remove('f' + k); } };
 }
+function pwOk_(p) { p = String(p || ''); if (p.length < 6) fail_('הסיסמה צריכה לפחות 6 תווים'); return p; }
+function setPw_(o, pw) { o.salt = Utilities.getUuid(); o.pw = hash_(pw, o.salt); }
+function byPhone_(phone) { return mgrs_().filter(function (m) { return m.phone === phone; })[0] || null; }
+function few_(k, max, sec, m) { var c = CacheService.getScriptCache(), n = +(c.get(k) || 0); if (n >= max) fail_(m); c.put(k, String(n + 1), sec); }
 function mailOk_(m) { m = txt_(m, 120); if (!/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(m)) fail_('כתובת המייל לא תקינה'); return m; }
 
 var OPEN_ = {
-  hello: function () { return { ready: !!owner_() }; },
+  hello: function () { return { ready: true }; },
+  /* כל מי שיש לו את קישור הניהול יכול להירשם, ומקבל מערכת ריקה משלו */
   signup: function (r) {
+    var name = txt_(r.name, 60), phone = tel_(r.phone), pw = String(r.pw || '');
+    if (!name || phone.length < 9) fail_('צריך שם ומספר טלפון מלא');
+    var mail = mailOk_(r.mail); pwOk_(pw);
     return lock_(function () {
-      if (owner_()) fail_('כבר נרשם מנהל למערכת הזאת');
-      var name = txt_(r.name, 60), phone = tel_(r.phone), pw = String(r.pw || '');
-      if (!name || phone.length < 9) fail_('צריך שם ומספר טלפון מלא');
-      var mail = mailOk_(r.mail);
-      if (pw.length < 6) fail_('הסיסמה צריכה לפחות 6 תווים');
-      var salt = Utilities.getUuid();
-      P_().setProperty('owner', JSON.stringify({ name: name, phone: phone, mail: mail, sum: '21', salt: salt, pw: hash_(pw, salt) }));
-      ss_(); timer_(); bump_();
-      return { token: token_('m', 'owner', salt) };
+      if (byPhone_(phone)) fail_('הטלפון הזה כבר רשום. אפשר להיכנס, או לאפס סיסמה');
+      few_('signups', 20, 3600, 'יותר מדי הרשמות בשעה האחרונה. אפשר לנסות שוב מאוחר יותר');
+      var o = { id: 'm' + Utilities.getUuid().slice(0, 12), name: name, phone: phone, mail: mail, sum: '21' }, s = SpreadsheetApp.create('RSY סיורים, נתונים - ' + name);
+      TABS.forEach(function (t) { s.insertSheet(t); });
+      o.ss = s.getId(); setPw_(o, pw); putMgr_(o); T_ = o; timer_(); bump_();
+      return { token: token_('m', o.id, o.salt) };
     });
   },
   login: function (r) {
-    var phone = tel_(r.phone), g = throttle_(r.role + phone), u, role = r.role === 'm' ? 'm' : 'w';
-    if (role === 'm') { u = owner_(); if (u && u.phone !== phone) u = null; }
-    else u = rows_('emps').filter(function (e) { return e.phone === phone; })[0];
-    if (!u || hash_(String(r.pw || ''), u.salt) !== u.pw) g.bad();
+    var phone = tel_(r.phone), role = r.role === 'm' ? 'm' : 'w', g = throttle_(role + phone), pw = String(r.pw || ''), o, hit = null;
+    if (role === 'm') { o = byPhone_(phone); if (o && hash_(pw, o.salt) === o.pw) hit = { id: o.id, salt: o.salt }; }
+    else widx_(phone).some(function (k) {
+      var x = k.split('.'); T_ = mgr_(x[0]); if (!T_) return false;
+      var e = find_('emps', x[1]); if (e && hash_(pw, e.salt) === e.pw) hit = { id: k, salt: e.salt }; return !!hit;
+    });
+    if (!hit) g.bad();
     g.good();
-    return { token: token_(role, role === 'm' ? 'owner' : u.id, u.salt) };
+    return { token: token_(role, hit.id, hit.salt) };
+  },
+  /* שכחתי סיסמה: קוד בן 6 ספרות למייל של המנהל, תקף ל-15 דקות. התשובה זהה גם אם הטלפון לא רשום */
+  forgot: function (r) {
+    var phone = tel_(r.phone); if (phone.length < 9) fail_('צריך מספר טלפון מלא');
+    few_('fg' + phone, 3, 3600, 'כבר נשלחו כמה קודים. אפשר לנסות שוב בעוד שעה');
+    var o = byPhone_(phone); if (!o) return;
+    if (MailApp.getRemainingDailyQuota() < 1) fail_('אי אפשר לשלוח מייל כרגע. אפשר לנסות שוב מחר');
+    var code = ('00000' + parseInt(Utilities.getUuid().slice(0, 8), 16) % 1000000).slice(-6);
+    CacheService.getScriptCache().put('rc' + o.id, sha_(o.id + code), 900);
+    MailApp.sendEmail(o.mail, 'קוד לאיפוס הסיסמה: ' + code, 'הקוד לאיפוס הסיסמה שלך הוא ' + code + '\nהוא תקף ל-15 דקות. אם לא ביקשת אותו, אפשר להתעלם מהמייל.', { name: BRAND });
+  },
+  reset: function (r) {
+    var phone = tel_(r.phone), g = throttle_('rs' + phone), pw = pwOk_(r.pw), o = byPhone_(phone), c = CacheService.getScriptCache(), h = o && c.get('rc' + o.id);
+    if (!h || h !== sha_(o.id + String(r.code || '').replace(/\D/g, ''))) g.bad('הקוד לא נכון, או שעבר הזמן שלו');
+    return lock_(function () {
+      o = mgr_(o.id); setPw_(o, pw); putMgr_(o); c.remove('rc' + o.id); c.remove('fm' + phone); g.good();
+      return { token: token_('m', o.id, o.salt) };
+    });
   }
 };
 
@@ -139,7 +165,7 @@ var OPEN_ = {
 function url_() { try { return ScriptApp.getService().getUrl() || ''; } catch (e) { return ''; } }
 var MANAGER_ = {
   state: function (r, w) {
-    var rev = P_().getProperty('rev');
+    var rev = P_().getProperty('rev:' + T_.id);
     if (r.rev && r.rev === rev) return { same: true };
     return {
       rev: rev, url: url_(), me: { name: w.o.name, phone: w.o.phone, mail: w.o.mail, sum: w.o.sum }, date: opDate_(Date.now()),
@@ -186,10 +212,12 @@ var MANAGER_ = {
   saveEmp: function (r) {
     var e = r.emp || {}, phone = tel_(e.phone), first = txt_(e.first, 40), pw = String(e.pw || '');
     if (!first || phone.length < 9) fail_('צריך שם פרטי ומספר טלפון מלא');
-    if ((!e.id || pw) && pw.length < 6) fail_('הסיסמה צריכה לפחות 6 תווים');
+    if (!e.id || pw) pwOk_(pw);
     return lock_(function () {
       var all = rows_('emps'); if (all.some(function (x) { return x.phone === phone && x.id !== e.id; })) fail_('כבר יש עובד עם הטלפון הזה');
       var o = e.id ? all.filter(function (x) { return x.id === e.id; })[0] : { id: 'w' + Utilities.getUuid().slice(0, 12) }; if (!o) fail_('העובד כבר נמחק');
+      var was = o.phone, me = T_; // אותו עובד אצל שני מנהלים: הסיסמה קובעת לאיזה מהם נכנסים, אז היא חייבת להיות שונה
+      if (pw) { var same = widx_(phone).some(function (k) { var x = k.split('.'); if (x[0] === me.id) return false; T_ = mgr_(x[0]); var y = T_ && find_('emps', x[1]); return !!y && hash_(pw, y.salt) === y.pw; }); T_ = me; if (same) fail_('צריך לבחור סיסמה אחרת לעובד הזה'); }
       var ok = {}; rows_('sites').forEach(function (s) { ok[s.id] = 1; });
       o.first = first; o.last = txt_(e.last, 40); o.age = txt_(e.age, 3); o.phone = phone; o.days = {}; o.by = {}; o.mod = Date.now();
       var td = opDate_(Date.now()), D = e.days || {};
@@ -198,15 +226,20 @@ var MANAGER_ = {
         var b = (e.by || {})[d] || {}; o.by[d] = {};
         o.days[d].forEach(function (i) { if (/^([01]\d|2[0-3]):[0-5]\d$/.test(b[i])) o.by[d][i] = b[i]; });
       });
-      if (pw) { o.salt = Utilities.getUuid(); o.pw = hash_(pw, o.salt); }
-      put_('emps', o); bump_(); return o.id;
+      if (pw) setPw_(o, pw);
+      put_('emps', o); if (was !== phone) reidx_(o.id, was, phone); bump_(); return o.id;
     });
   },
-  delEmp: function (r) { return lock_(function () { drop_('shifts', r.id); drop_('emps', r.id); bump_(); }); },
+  delEmp: function (r) { return lock_(function () { var e = find_('emps', r.id); drop_('shifts', r.id); drop_('emps', r.id); if (e) reidx_(e.id, e.phone, ''); bump_(); }); },
   endShift: function (r) { return lock_(function () { drop_('shifts', r.id); bump_(); }); },
   saveMe: function (r) {
-    var o = owner_(), name = txt_(r.name, 60), phone = tel_(r.phone); if (!name || phone.length < 9) fail_('צריך שם ומספר טלפון מלא');
-    o.mail = mailOk_(r.mail); if (r.sum === '' || /^([01]?\d|2[0-3])$/.test(r.sum)) o.sum = String(r.sum); o.name = name; o.phone = phone; P_().setProperty('owner', JSON.stringify(o)); bump_();
+    var name = txt_(r.name, 60), phone = tel_(r.phone), mail = mailOk_(r.mail); if (!name || phone.length < 9) fail_('צריך שם ומספר טלפון מלא');
+    if (r.pw) { pwOk_(r.pw); var g = throttle_('pw' + T_.id); if (hash_(String(r.old || ''), T_.salt) !== T_.pw) g.bad('הסיסמה הנוכחית לא נכונה'); g.good(); }
+    return lock_(function () {
+      var o = mgr_(T_.id), x = byPhone_(phone); if (x && x.id !== o.id) fail_('הטלפון הזה כבר רשום אצל מנהל אחר');
+      o.mail = mail; if (r.sum === '' || /^([01]?\d|2[0-3])$/.test(r.sum)) o.sum = String(r.sum); o.name = name; o.phone = phone; if (r.pw) setPw_(o, String(r.pw));
+      putMgr_(o); T_ = o; bump_(); return { token: token_('m', o.id, o.salt) };
+    });
   },
   history: function (r) { // הביקורים האחרונים באתר
     var s = ss_().getSheetByName('events'), n = s.getLastRow(), out = []; if (!n) return out;
@@ -290,8 +323,8 @@ function line_(v) {
   return { start: v.who + ' יצא לדרך אל ' + v.to, arrive: v.who + ' הגיע אל ' + v.site, leave: v.who + ' סיים ויצא מ' + v.site + ' אל ' + v.to, report: 'אירוע אצל ' + v.who + (v.site ? ', ' + v.site : ''), miss: v.who + ' לא הגיע אל ' + v.site + ' עד ' + v.by, end: v.who + ' סיים את ' + v.site + ' והשלים את הסיור' }[v.type];
 }
 function mail_(v, last) {
-  var o = owner_(), left = MailApp.getRemainingDailyQuota(); var urgent = v.type === 'report' || v.type === 'miss' || v.far; if (!o || left < 1 || (left < 15 && !urgent)) return; // שומרים מיילים להתראות דחופות
-  var b = [Utilities.formatDate(new Date(v.at), 'Asia/Jerusalem', 'HH:mm dd/MM/yyyy') + (v.late ? ' (נשלח באיחור, לא הייתה קליטה)' : ''), line_(v)], opt = { name: 'סיורי אבטחה' }, bad = v.far || v.type === 'miss';
+  var o = T_, left = MailApp.getRemainingDailyQuota(); var urgent = v.type === 'report' || v.type === 'miss' || v.far; if (!o || left < 1 || (left < 15 && !urgent)) return; // שומרים מיילים להתראות דחופות
+  var b = [Utilities.formatDate(new Date(v.at), 'Asia/Jerusalem', 'HH:mm dd/MM/yyyy') + (v.late ? ' (נשלח באיחור, לא הייתה קליטה)' : ''), line_(v)], opt = { name: BRAND }, bad = v.far || v.type === 'miss';
   if (v.loc) b.push(v.loc);
   if (v.lat != null) b.push('https://www.google.com/maps?q=' + v.lat + ',' + v.lng);
   if (last) {
@@ -311,10 +344,14 @@ function timer_() {
   if (!ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'tick'; })) ScriptApp.newTrigger('tick').timeBased().everyMinutes(10).create();
 }
 function tick() {
-  var c = CacheService.getScriptCache(); if (c.get('tick') || !owner_()) return; c.put('tick', '1', 240);
+  var c = CacheService.getScriptCache(); if (c.get('tick')) return; c.put('tick', '1', 240);
+  mgrs_().forEach(function (m) { T_ = m; try { tickOne_(); } catch (x) { console.error(x); } });
+}
+function tickOne_() {
   var now = Date.now(), hms = Utilities.formatDate(new Date(now - NIGHT_), 'Asia/Jerusalem', 'HH:mm:ss').split(':');
   var start = now - ((+hms[0] * 60 + +hms[1]) * 60 + +hms[2]) * 1000, day = opDate_(now); // תחילת יום העבודה, 04:00
-  var names = {}, evs = rows_('events', 600), emps = rows_('emps'), out = [];
+  var names = {}, emps = rows_('emps'), out = []; if (!emps.length) return;
+  var evs = rows_('events', 600);
   rows_('sites').forEach(function (s) { names[s.id] = s.name; });
   var came = function (e, i, from) { return evs.some(function (v) { return v.e === e && v.s === i && v.type === 'arrive' && v.at >= from; }); };
   emps.forEach(function (e) {
@@ -330,9 +367,9 @@ function tick() {
     lock_(function () { out.forEach(function (v) { put_('events', v); }); bump_(); });
     out.forEach(function (v) { try { mail_(v); } catch (x) { console.error(x); } });
   }
-  var o = owner_(), today = Utilities.formatDate(new Date(now), 'Asia/Jerusalem', 'yyyy-MM-dd');
-  if (o.sum !== '' && +Utilities.formatDate(new Date(now), 'Asia/Jerusalem', 'H') === +o.sum && P_().getProperty('sum') !== today) {
-    P_().setProperty('sum', today); summary_(o, now, evs.concat(out), emps, names, start, came);
+  var o = T_, sk = 'sum:' + T_.id, today = Utilities.formatDate(new Date(now), 'Asia/Jerusalem', 'yyyy-MM-dd');
+  if (o.sum !== '' && +Utilities.formatDate(new Date(now), 'Asia/Jerusalem', 'H') === +o.sum && P_().getProperty(sk) !== today) {
+    P_().setProperty(sk, today); summary_(o, now, evs.concat(out), emps, names, start, came);
   }
 }
 function summary_(o, now, evs, emps, names, start, came) {
@@ -344,5 +381,5 @@ function summary_(o, now, evs, emps, names, start, came) {
     if (left.length) b.push('  עוד לא ביקר היום: ' + left.map(function (i) { return names[i]; }).join(', '));
     b.push('');
   });
-  if (b.length && MailApp.getRemainingDailyQuota() > 0) MailApp.sendEmail(o.mail, 'סיכום סיורים יומי, ' + Utilities.formatDate(new Date(now), 'Asia/Jerusalem', 'dd/MM'), '24 השעות האחרונות\n\n' + b.join('\n'), { name: 'סיורי אבטחה' });
+  if (b.length && MailApp.getRemainingDailyQuota() > 0) MailApp.sendEmail(o.mail, 'סיכום סיורים יומי, ' + Utilities.formatDate(new Date(now), 'Asia/Jerusalem', 'dd/MM'), '24 השעות האחרונות\n\n' + b.join('\n'), { name: BRAND });
 }
