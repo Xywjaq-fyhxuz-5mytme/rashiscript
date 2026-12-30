@@ -8,6 +8,7 @@ exports.routes=async cx=>{
  await cx.route(/jsdelivr/,r=>r.fulfill({contentType:'text/javascript',body:fs.readFileSync(__dirname+(r.request().url().includes('jsqr')?'/../src/jsQR.js':'/../src/qrcode.js'))}));
  await cx.route(/fonts\.googleapis/,r=>r.fulfill({contentType:'text/css',body:fs.readFileSync(__dirname+'/../src/rubik.css')}));
  await cx.route(/fonts\.gstatic/,r=>r.fulfill({contentType:'font/woff2',headers:{'access-control-allow-origin':'*'},body:fs.readFileSync(__dirname+'/../src/'+path.basename(r.request().url()))}));
+ await cx.route(/maps\.google/,r=>r.fulfill({contentType:'text/html',body:'map'}));
  await cx.route(/waze/,r=>r.abort());};
 const PLACES=exports.PLACES=[
  ['מחסני הדקל','דרך העצמאות 40, חיפה',32.815,35.002,'שער ראשי'],['קמפוס אלון','הברזל 12, תל אביב',32.109,34.838,'כניסת עובדים'],
