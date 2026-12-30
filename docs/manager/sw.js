@@ -1,5 +1,5 @@
 // נפתח גם בלי קליטה. גרסה חדשה נטענת כשיש רשת
-const C='patrol-m-2c14875290',F=['./','../lib/rubik.css','../lib/latin.woff2','../lib/hebrew.woff2','../lib/qrcode.js','../lib/jsQR.js'];
+const C='patrol-m-d6b779eb19',F=['./','../lib/rubik.css','../lib/latin.woff2','../lib/hebrew.woff2','../lib/qrcode.js','../lib/jsQR.js'];
 addEventListener('install',e=>e.waitUntil(caches.open(C).then(c=>c.addAll(F)).then(()=>skipWaiting())));
 addEventListener('activate',e=>e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x.startsWith('patrol-m-')&&x!==C).map(x=>caches.delete(x)))).then(()=>clients.claim())));
 addEventListener('fetch',e=>{const r=e.request;if(r.method!=='GET'||new URL(r.url).origin!==location.origin)return;
